@@ -1,8 +1,8 @@
 // オフライン対応。問題やコードを更新したら VERSION を上げること
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE = "takken-" + VERSION;
 const FILES = [
-  "./", "index.html", "style.css", "app.js", "questions.js", "manifest.webmanifest",
+  "./", "index.html", "style.css", "app.js", "questions.js", "details.js", "manifest.webmanifest",
   "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"
 ];
 

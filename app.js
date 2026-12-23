@@ -221,9 +221,12 @@
       <div class="feedback ${ok ? "ok" : "ng"}">
         <div class="verdict">${ok ? "正解" : "不正解"}　<span class="num">答え：${q.a ? "○" : "×"}</span></div>
         <p>${fmtEx(q.ex)}</p>
+        ${DETAILS[q.id] ? `<button class="more" id="more">詳しい解説 ›</button>` : ""}
       </div>
       <div style="margin-top:16px"><button class="btn" id="next">${last ? "結果を見る" : "次へ"}</button></div>
     `;
+    const more = document.getElementById("more");
+    if (more) more.addEventListener("click", () => openDetail(q.id));
     document.getElementById("next").addEventListener("click", () => {
       if (last) return renderResult();
       quiz.i++; quiz.answered = false;
@@ -248,7 +251,7 @@
       <h2>回答した問題</h2>
       <div class="card" style="padding:4px 14px">
         <ul class="list">
-          ${r.map(x => `<li><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span>${esc(qById[x.id].q)}</span></li>`).join("")}
+          ${r.map(x => `<li class="tap" data-id="${x.id}"><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span style="flex:1">${esc(qById[x.id].q)}</span><span class="chev">›</span></li>`).join("")}
         </ul>
       </div>
       <div style="margin-top:22px">
@@ -256,9 +259,62 @@
         <button class="btn ghost" id="home">ホームへ戻る</button>
       </div>
     `;
+    app.querySelectorAll("li.tap").forEach(li => li.addEventListener("click", () => openDetail(li.dataset.id)));
     if (wrong.length) document.getElementById("retry").addEventListener("click", () => startQuiz({}, shuffle(wrong)));
     document.getElementById("home").addEventListener("click", () => setTab("home"));
     window.scrollTo(0, 0);
+  }
+
+  // ───── 詳しい解説（画面の上に重ねて表示し、閉じると元の画面に戻る） ─────
+  const DETAILS = window.DETAILS || {};
+  const LAWS = window.LAWS || {};
+  const artLabel = a => "第" + a.split("_")[0] + "条" + a.split("_").slice(1).map(n => "の" + n).join("");
+  function lawLink([key, art]) {
+    const L = LAWS[key];
+    if (!L) return "";
+    const url = `https://laws.e-gov.go.jp/law/${L.id}` + (art ? `#Mp-At_${art}` : "");
+    return `<a class="lawlink" href="${url}" target="_blank" rel="noopener">${esc(L.name)}${art ? " " + artLabel(art) : ""}<span>e-Gov ↗</span></a>`;
+  }
+  function openDetail(id) {
+    const q = qById[id];
+    const d = DETAILS[id] || {};
+    const c = catOf[q.cat];
+    const h = store.hist[id];
+    const same = QS.filter(x => x.cat === q.cat && x.topic === q.topic);
+    const sec = (label, text, cls = "") => text ? `<div class="dsec ${cls}"><div class="dlabel">${label}</div><p>${fmtEx(text)}</p></div>` : "";
+    const ov = document.createElement("div");
+    ov.className = "overlay";
+    ov.innerHTML = `
+      <div class="ovin">
+        <div class="qhead"><button class="link" data-close>← 戻る</button><span class="muted">詳しい解説</span></div>
+        <div><span class="tag" style="background:${c.color}">${c.name}</span><span class="topic">${esc(q.topic)}</span></div>
+        <div class="card" style="margin-top:10px">
+          <div>${esc(q.q)}</div>
+          <div class="ansline">答え <b class="${q.a ? "okc" : "ngc"}">${q.a ? "○" : "×"}</b>
+            ${h ? `<span class="muted num">あなたの記録 ${h.c}/${h.n}回正解</span>` : ""}</div>
+        </div>
+        ${sec("解説", q.ex)}
+        ${sec("ポイント", d.pt)}
+        ${sec("ひっかけ注意", d.trap, "warn")}
+        ${sec("あわせて覚える", d.rel)}
+        ${d.law && d.law.length ? `<div class="dsec"><div class="dlabel">条文を読む</div>${d.law.map(lawLink).join("")}</div>` : ""}
+        ${same.length > 1 ? `<button class="btn ghost" data-topic style="margin-top:20px">「${esc(q.topic)}」の${same.length}問を演習</button>` : ""}
+        <button class="btn" data-close style="margin-top:10px">戻る</button>
+      </div>`;
+    const close = () => { ov.remove(); document.body.classList.remove("ov-open"); };
+    ov.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", close));
+    const tb = ov.querySelector("[data-topic]");
+    if (tb) tb.addEventListener("click", () => { close(); startQuiz({ cat: q.cat, topic: q.topic, mode: "random", count: 0 }); });
+    document.body.appendChild(ov);
+    document.body.classList.add("ov-open");
+    // スマホの「戻る」操作でも閉じられるようにする
+    history.pushState({ ov: 1 }, "");
+    const onPop = () => { close(); window.removeEventListener("popstate", onPop); };
+    window.addEventListener("popstate", onPop);
+    ov.querySelectorAll("[data-close], [data-topic]").forEach(b => b.addEventListener("click", () => {
+      window.removeEventListener("popstate", onPop);
+      if (history.state && history.state.ov) history.back();
+    }));
   }
 
   // ───── 弱点分析 ─────
