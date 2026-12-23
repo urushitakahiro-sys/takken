@@ -109,14 +109,8 @@
   }
 
   // ───── ホーム（演習の設定） ─────
-  function daysLeft() {
-    const t = new Date(store.examDate + "T00:00:00");
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    return Math.round((t - today) / 86400000);
-  }
   function renderHome() {
     const all = statsFor(() => true);
-    const dl = daysLeft();
     const avail = pool(setup).length;
     const chip = (group, val, label, extra = "") =>
       `<button class="chip ${setup[group] === val ? "on" : ""}" data-g="${group}" data-v="${val}">${label}${extra}</button>`;
@@ -127,14 +121,9 @@
       <p class="lead">○×で答えて、苦手な論点を見つける</p>
       <div class="card" style="margin-top:16px">
         <div class="row between">
-          <span class="muted">試験日 ${store.examDate.replace(/-/g, "/")}</span>
+          <span class="muted">回答済み ${all.seen} / ${all.total}問</span>
           <span class="muted num">正答率 ${pct(all.rate)}</span>
         </div>
-        <div class="countdown">
-          ${dl >= 0 ? `<span class="muted">試験まであと</span><span class="big num">${dl}</span><span class="muted">日</span>`
-                    : `<span class="muted">試験日を過ぎています。設定から変更してください</span>`}
-        </div>
-        <div class="muted" style="margin-top:8px">回答済み ${all.seen} / ${all.total}問</div>
       </div>
 
       <h2>分野</h2>
@@ -370,12 +359,6 @@
   function renderSettings() {
     app.innerHTML = `
       <h1>設定</h1>
-      <h2>試験日</h2>
-      <div class="card">
-        <div class="field"><span>試験日</span><input type="date" id="exam" value="${store.examDate}"></div>
-        <div class="muted">例年10月の第3日曜日。正式な日程は毎年6月頃に公表されます。</div>
-      </div>
-
       <h2>記録のバックアップ</h2>
       <div class="card">
         <div class="muted" style="margin-bottom:12px">記録はこの端末のブラウザ内に保存されています。機種変更やブラウザのデータ削除の前に書き出してください。</div>
@@ -393,9 +376,6 @@
       <p class="muted" style="margin-top:24px">収録 ${QS.length}問（${CATS.map(c => `${c.name}${QS.filter(q => q.cat === c.id).length}`).join("・")}）<br>
       問題と解説はオリジナルです。法改正により内容が変わることがあるため、最新の法令・テキストもあわせて確認してください。</p>
     `;
-    document.getElementById("exam").addEventListener("change", e => {
-      if (e.target.value) { store.examDate = e.target.value; save(); }
-    });
     document.getElementById("exp").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(store, null, 1)], { type: "application/json" });
       const a = document.createElement("a");
