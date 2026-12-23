@@ -141,5 +141,34 @@ body.ov-open { overflow: hidden; }
 .list li.tap { cursor: pointer; }
 .chev { color: var(--sub); flex: none; }
 
+/* 今日の復習 */
+.duebox { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; color: var(--accent); }
+.duebox b { font-size: 20px; margin: 0 2px; }
+
+/* 4択・個数問題 */
+.sethead { margin-top: 10px; font-size: 15px; }
+.chs { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ch { display: flex; gap: 12px; align-items: flex-start; text-align: left; width: 100%; background: var(--card); border: 2px solid var(--line); border-radius: 14px; padding: 14px; font-family: inherit; font-size: 15px; line-height: 1.75; color: var(--ink); }
+button.ch { cursor: pointer; }
+button.ch:disabled { cursor: default; }
+.ch .no { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #eee8de; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.ch .tx { flex: 1; }
+.ch.right { border-color: var(--ok); background: var(--ok-bg); }
+.ch.wrong { border-color: var(--ng); background: var(--ng-bg); }
+.ch.cnt { flex-wrap: wrap; }
+.ch .ox { display: flex; gap: 8px; width: 100%; justify-content: flex-end; }
+.ch .ox button { width: 64px; padding: 6px 0; border: 2px solid var(--line); background: var(--card); border-radius: 10px; font-size: 20px; font-weight: 700; font-family: inherit; cursor: pointer; }
+.ch .ox button[data-v="1"] { color: var(--ok); }
+.ch .ox button[data-v="0"] { color: var(--ng); }
+.ch .ox button.on[data-v="1"] { background: var(--ok); color: #fff; border-color: var(--ok); }
+.ch .ox button.on[data-v="0"] { background: var(--ng); color: #fff; border-color: var(--ng); }
+.ch .ox button:disabled { cursor: default; }
+.fbitems { margin-top: 10px; }
+.fbitem { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 8px; }
+.fbitem p { margin: 6px 0 0; font-size: 14px; }
+.fbitem .more { margin-top: 8px; }
+.list li.sethd { font-weight: 700; background: #faf8f4; }
+.list li.sub { padding-left: 18px; }
+
 .topbar { display: flex; align-items: center; justify-content: space-between; }
 .link { background: none; border: 0; color: var(--sub); font-family: inherit; font-size: 14px; cursor: pointer; padding: 4px 0; }

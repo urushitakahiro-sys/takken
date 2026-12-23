@@ -32,15 +32,24 @@
   }
   let store = load();
 
+  // 間隔をあけた復習：正解するたびに次の出題までの日数をのばし、間違えたらその場で復習対象に戻す
+  const DAY = 86400000;
+  const IV = [0, 1, 3, 7, 14, 30, 60];
   function record(id, correct) {
     const h = store.hist[id] || { n: 0, c: 0 };
     h.n += 1;
     if (correct) h.c += 1;
+    if (h.box == null) h.box = h.last === true ? 1 : 0;
+    h.box = correct ? Math.min(h.box + 1, IV.length - 1) : 0;
     h.last = correct;
     h.t = Date.now();
+    h.due = h.t + IV[h.box] * DAY;
     store.hist[id] = h;
     save();
   }
+  // 以前の記録（due なし）は、最後に間違えたものは今すぐ、正解したものは1日後を期限とみなす
+  function dueAt(h) { return h.due != null ? h.due : (h.last === false ? h.t : h.t + DAY); }
+  const isDue = id => { const h = store.hist[id]; return !!h && dueAt(h) <= Date.now(); };
 
   // ───── 集計 ─────
   function statsFor(filter) {
@@ -68,14 +77,39 @@
   const pct = r => r == null ? "—" : Math.round(r * 100) + "%";
 
   // ───── 出題条件 ─────
-  const setup = { cat: "all", mode: "random", count: 10 };
+  const setup = { cat: "all", mode: QS.some(q => isDue(q.id)) ? "due" : "random", count: 10, fmt: "ox" };
+  const FMT = { ox: "○×", mc: "4択", cnt: "個数問題" };
 
   function pool(opt) {
-    let qs = QS.filter(q => opt.cat === "all" || q.cat === opt.cat);
+    let qs = QS.filter(q => !opt.cat || opt.cat === "all" || q.cat === opt.cat);
     if (opt.topic) qs = qs.filter(q => q.topic === opt.topic);
     if (opt.mode === "unseen") qs = qs.filter(q => !store.hist[q.id]);
     if (opt.mode === "wrong") qs = qs.filter(q => store.hist[q.id] && store.hist[q.id].last === false);
+    if (opt.mode === "due") qs = qs.filter(q => isDue(q.id));
     return qs;
+  }
+
+  // 4択・個数問題は、一問一答の記述を4つ組み合わせて作る（同じ論点 → 同じ分野 → 全分野の順に集める）
+  function buildSet(seed, kind, opt, used) {
+    const tiers = [x => x.cat === seed.cat && x.topic === seed.topic, x => x.cat === seed.cat && x.topic !== seed.topic];
+    if (!opt.cat || opt.cat === "all") tiers.push(x => x.cat !== seed.cat);
+    const gather = (cond, avoidUsed) => tiers.flatMap(f => shuffle(QS.filter(x =>
+      x.id !== seed.id && f(x) && cond(x) && !(avoidUsed && used.has(x.id)))));
+    const pick = cond => { const a = gather(cond, true); return a.length >= 3 ? a : gather(cond, false); };
+    let items, extra = {};
+    if (kind === "mc") {
+      // 記述が正しければ「正しいものはどれか」、誤りなら「誤っているものはどれか」にして、seed を正解にする
+      const others = pick(x => x.a === !seed.a);
+      if (others.length < 3) return null;
+      items = shuffle([seed, ...others.slice(0, 3)]);
+      extra = { key: seed.id, ask: seed.a ? "正しいもの" : "誤っているもの" };
+    } else {
+      const others = pick(() => true);
+      if (others.length < 3) return null;
+      items = shuffle([seed, ...others.slice(0, 3)]);
+    }
+    items.forEach(x => used.add(x.id));
+    return { kind, items, ...extra };
   }
   function shuffle(a) {
     a = a.slice();
@@ -114,17 +148,33 @@
     const avail = pool(setup).length;
     const chip = (group, val, label, extra = "") =>
       `<button class="chip ${setup[group] === val ? "on" : ""}" data-g="${group}" data-v="${val}">${label}${extra}</button>`;
-    const wrongCount = statsFor(q => setup.cat === "all" || q.cat === setup.cat).wrongNow;
+    const inCat = q => setup.cat === "all" || q.cat === setup.cat;
+    const wrongCount = statsFor(inCat).wrongNow;
+    const dueCount = QS.filter(q => inCat(q) && isDue(q.id)).length;
+    const n = setup.count ? Math.min(setup.count, avail) : avail;
+    const unit = setup.fmt === "ox" ? "問" : "セット";
+    const fmtNote = {
+      ox: "記述が正しいか誤りかを1問ずつ答えます",
+      mc: "4つの記述から、正しいもの（または誤っているもの）を1つ選びます",
+      cnt: "4つの記述をすべて○×で判断し、全部合っていれば正解です（本試験の個数問題と同じく、1つでも間違えると0点）",
+    }[setup.fmt];
 
     app.innerHTML = `
       <h1>宅建 一問一答</h1>
-      <p class="lead">○×で答えて、苦手な論点を見つける</p>
+      <p class="lead">○×・4択・個数問題で、苦手な論点を見つける</p>
       <div class="card" style="margin-top:16px">
         <div class="row between">
           <span class="muted">回答済み ${all.seen} / ${all.total}問</span>
           <span class="muted num">正答率 ${pct(all.rate)}</span>
         </div>
+        ${dueCount ? `<div class="duebox">今日の復習 <b class="num">${dueCount}</b>問</div>` : ""}
       </div>
+
+      <h2>形式</h2>
+      <div class="chips">
+        ${Object.entries(FMT).map(([k, v]) => chip("fmt", k, v)).join("")}
+      </div>
+      <div class="muted" style="margin-top:6px">${fmtNote}</div>
 
       <h2>分野</h2>
       <div class="chips">
@@ -134,6 +184,7 @@
 
       <h2>出題</h2>
       <div class="chips">
+        ${chip("mode", "due", "今日の復習", `<small>${dueCount}</small>`)}
         ${chip("mode", "random", "ランダム")}
         ${chip("mode", "unseen", "未回答のみ")}
         ${chip("mode", "wrong", "間違えた問題", `<small>${wrongCount}</small>`)}
@@ -141,14 +192,14 @@
 
       <h2>問題数</h2>
       <div class="chips">
-        ${chip("count", 10, "10問")}
-        ${chip("count", 20, "20問")}
+        ${chip("count", 10, "10" + unit)}
+        ${chip("count", 20, "20" + unit)}
         ${chip("count", 0, "すべて")}
       </div>
 
       <div style="margin-top:26px">
         <button class="btn" id="start" ${avail ? "" : "disabled"}>
-          ${avail ? `始める（${setup.count ? Math.min(setup.count, avail) : avail}問）` : "該当する問題がありません"}
+          ${avail ? `始める（${setup.count || setup.fmt === "ox" ? n + unit : "すべて"}）` : "該当する問題がありません"}
         </button>
       </div>
     `;
@@ -164,16 +215,146 @@
   // ───── 出題 ─────
   let quiz = null;
   function startQuiz(opt, fixedList) {
+    const fmt = fixedList ? "ox" : (opt.fmt || "ox");
     let list = fixedList || shuffle(pool(opt));
-    if (!fixedList && opt.count) list = list.slice(0, opt.count);
+    if (fmt !== "ox") {
+      // 復習・間違えた問題を優先して「正解の記述（seed）」にし、4つ組のセットを作る
+      const used = new Set(), sets = [];
+      for (const seed of list) {
+        if (opt.count && sets.length >= opt.count) break;
+        if (used.has(seed.id)) continue;
+        const s = buildSet(seed, fmt, opt, used);
+        if (s) sets.push(s);
+      }
+      list = sets;
+    } else if (!fixedList && opt.count) list = list.slice(0, opt.count);
     if (!list.length) return;
-    quiz = { list, i: 0, results: [], answered: false };
+    quiz = { list, i: 0, results: [], answered: false, fmt };
     document.body.classList.add("in-quiz");
     renderQuestion();
     window.scrollTo(0, 0);
   }
+  function quizHead() {
+    return `
+      <div class="qhead">
+        <button class="link" id="quit">← やめる</button>
+        <span class="muted num">${quiz.i + 1} / ${quiz.list.length}</span>
+      </div>
+      <div class="progress"><i style="width:${(quiz.i / quiz.list.length) * 100}%"></i></div>`;
+  }
+  function bindQuit() {
+    document.getElementById("quit").addEventListener("click", () => {
+      if (quiz.results.length) renderResult(); else setTab("home");
+    });
+  }
+  function nextButton() {
+    const last = quiz.i === quiz.list.length - 1;
+    return { html: `<div style="margin-top:16px"><button class="btn" id="next">${last ? "結果を見る" : "次へ"}</button></div>`,
+      bind: () => document.getElementById("next").addEventListener("click", () => {
+        if (last) return renderResult();
+        quiz.i++; quiz.answered = false;
+        renderQuestion();
+        window.scrollTo(0, 0);
+      }) };
+  }
+  const LBL = { mc: ["1", "2", "3", "4"], cnt: ["ア", "イ", "ウ", "エ"] };
+  const KANJI = ["なし", "一つ", "二つ", "三つ", "四つ"];
+
+  function renderSet(s) {
+    const cats = [...new Set(s.items.map(x => x.cat))];
+    const topics = [...new Set(s.items.map(x => x.topic))];
+    const c = catOf[cats[0]];
+    const head = s.kind === "mc"
+      ? `次の記述のうち、<b>${s.ask}</b>はどれか。`
+      : `次の記述ア〜エのうち、<b>正しいものはいくつあるか</b>。すべての記述を○×で判断してください。`;
+    app.innerHTML = `
+      ${quizHead()}
+      <div>
+        <span class="tag" style="background:${cats.length > 1 ? "#555" : c.color}">${cats.length > 1 ? "複数分野" : c.name}</span><span class="topic">${FMT[s.kind]}・${esc(topics.length > 1 ? topics.slice(0, 2).join("／") + (topics.length > 2 ? " ほか" : "") : topics[0])}</span>
+      </div>
+      <div class="card sethead">${head}</div>
+      <div class="chs">
+        ${s.items.map((q, i) => s.kind === "mc"
+          ? `<button class="ch" data-i="${i}"><span class="no">${LBL.mc[i]}</span><span class="tx">${esc(q.q)}</span></button>`
+          : `<div class="ch cnt" data-i="${i}"><span class="no">${LBL.cnt[i]}</span><span class="tx">${esc(q.q)}</span>
+              <span class="ox"><button data-v="1" aria-label="正しい">○</button><button data-v="0" aria-label="誤り">×</button></span></div>`).join("")}
+      </div>
+      ${s.kind === "cnt" ? `<div style="margin-top:14px"><button class="btn" id="judge" disabled>解答する</button></div>` : ""}
+      <div id="fb"></div>
+    `;
+    bindQuit();
+    if (s.kind === "mc") {
+      app.querySelectorAll(".ch").forEach(b => b.addEventListener("click", () => answerMC(s, Number(b.dataset.i))));
+    } else {
+      s.marks = {};
+      const judge = document.getElementById("judge");
+      app.querySelectorAll(".ch.cnt").forEach(row => row.querySelectorAll(".ox button").forEach(b => b.addEventListener("click", () => {
+        if (quiz.answered) return;
+        s.marks[row.dataset.i] = b.dataset.v === "1";
+        row.querySelectorAll(".ox button").forEach(x => x.classList.toggle("on", x === b));
+        judge.disabled = Object.keys(s.marks).length < s.items.length;
+      })));
+      judge.addEventListener("click", () => answerCnt(s));
+    }
+  }
+  function setFeedback(s, ok, verdict, sub, mine) {
+    const nb = nextButton();
+    document.getElementById("fb").innerHTML = `
+      <div class="feedback ${ok ? "ok" : "ng"}">
+        <div class="verdict">${ok ? "正解" : "不正解"}　<span class="num">${verdict}</span></div>
+        ${sub ? `<div class="muted" style="margin-top:4px">${sub}</div>` : ""}
+      </div>
+      <div class="fbitems">
+        ${s.items.map((q, i) => `<div class="fbitem">
+          <div class="row between"><b>${LBL[s.kind][i]}　答え <span class="${q.a ? "okc" : "ngc"}">${q.a ? "○" : "×"}</span></b>
+            ${mine && mine[i] != null ? `<span class="muted ${mine[i] === q.a ? "" : "ngc"}">あなた：${mine[i] ? "○" : "×"}</span>` : ""}</div>
+          <p>${fmtEx(q.ex)}</p>
+          ${DETAILS[q.id] ? `<button class="more" data-id="${q.id}">詳しい解説 ›</button>` : ""}
+        </div>`).join("")}
+      </div>
+      ${nb.html}`;
+    app.querySelectorAll(".fbitem .more").forEach(b => b.addEventListener("click", () => openDetail(b.dataset.id)));
+    nb.bind();
+    document.getElementById("fb").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function answerMC(s, idx) {
+    if (quiz.answered) return;
+    quiz.answered = true;
+    const picked = s.items[idx];
+    const ok = picked.id === s.key;
+    // 正解の記述を見抜けたか／選んだ記述を取り違えたかを、一問一答の記録にも反映する
+    record(s.key, ok);
+    const miss = ok ? [] : [s.key, picked.id];
+    if (!ok) record(picked.id, false);
+    quiz.results.push({ set: true, kind: "mc", ok, ids: s.items.map(x => x.id), miss });
+    const keyIdx = s.items.findIndex(x => x.id === s.key);
+    app.querySelectorAll(".ch").forEach((b, i) => {
+      b.disabled = true;
+      if (i === keyIdx) b.classList.add("right");
+      else if (i === idx) b.classList.add("wrong");
+    });
+    setFeedback(s, ok, `答え：${LBL.mc[keyIdx]}`, ok ? "" : `あなたの解答：${LBL.mc[idx]}`);
+  }
+  function answerCnt(s) {
+    if (quiz.answered) return;
+    quiz.answered = true;
+    const mine = s.items.map((q, i) => s.marks[i]);
+    const miss = [];
+    s.items.forEach((q, i) => { const good = mine[i] === q.a; record(q.id, good); if (!good) miss.push(q.id); });
+    const ok = miss.length === 0;
+    quiz.results.push({ set: true, kind: "cnt", ok, ids: s.items.map(x => x.id), miss });
+    const trueN = s.items.filter(q => q.a).length, myN = mine.filter(Boolean).length;
+    app.querySelectorAll(".ch.cnt").forEach((row, i) => {
+      row.classList.add(mine[i] === s.items[i].a ? "right" : "wrong");
+      row.querySelectorAll("button").forEach(b => b.disabled = true);
+    });
+    document.getElementById("judge").remove();
+    setFeedback(s, ok, `正しいもの：${KANJI[trueN]}`, ok ? "" : `あなたの判断では${KANJI[myN]}（${miss.length}つの記述を取り違え）`, mine);
+  }
+
   function renderQuestion() {
     const q = quiz.list[quiz.i];
+    if (q.kind) return renderSet(q);
     const c = catOf[q.cat];
     app.innerHTML = `
       <div class="qhead">
@@ -227,10 +408,16 @@
   function renderResult() {
     const r = quiz.results;
     const c = r.filter(x => x.ok).length;
-    store.sessions.push({ t: Date.now(), n: r.length, c });
+    store.sessions.push({ t: Date.now(), n: r.length, c, f: quiz.fmt });
     if (store.sessions.length > 200) store.sessions = store.sessions.slice(-200);
     save();
-    const wrong = r.filter(x => !x.ok).map(x => qById[x.id]);
+    // もう一度解く対象：○×で間違えた問題＋4択・個数問題で取り違えた記述（○×で出し直す）
+    const wrongIds = [...new Set(r.flatMap(x => x.set ? x.miss : (x.ok ? [] : [x.id])))];
+    const wrong = wrongIds.map(id => qById[id]);
+    const li = (id, mark, cls) => `<li class="tap${cls ? " " + cls : ""}" data-id="${id}"><span class="m ${mark === "○" ? "ok" : mark === "×" ? "ng" : ""}">${mark}</span><span style="flex:1">${esc(qById[id].q)}</span><span class="chev">›</span></li>`;
+    const rows = r.map((x, i) => !x.set ? li(x.id, x.ok ? "○" : "×")
+      : `<li class="sethd"><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span style="flex:1">第${i + 1}問（${FMT[x.kind]}）</span></li>`
+        + x.ids.map(id => li(id, x.miss.includes(id) ? "×" : "", "sub")).join("")).join("");
     app.innerHTML = `
       <div class="card score">
         <div class="muted">今回の結果</div>
@@ -240,11 +427,11 @@
       <h2>回答した問題</h2>
       <div class="card" style="padding:4px 14px">
         <ul class="list">
-          ${r.map(x => `<li class="tap" data-id="${x.id}"><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span style="flex:1">${esc(qById[x.id].q)}</span><span class="chev">›</span></li>`).join("")}
+          ${rows}
         </ul>
       </div>
       <div style="margin-top:22px">
-        ${wrong.length ? `<button class="btn" id="retry">間違えた${wrong.length}問をもう一度</button>` : ""}
+        ${wrong.length ? `<button class="btn" id="retry">間違えた${wrong.length}問を○×でもう一度</button>` : ""}
         <button class="btn ghost" id="home">ホームへ戻る</button>
       </div>
     `;
@@ -345,7 +532,7 @@
         ${recent.length ? `<ul class="list">
           ${recent.reverse().map(s => {
             const d = new Date(s.t);
-            return `<li><span class="t muted num" style="flex:1">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</span><span class="num">${s.c} / ${s.n}</span><span class="num" style="width:48px;text-align:right;font-weight:700">${pct(s.c / s.n)}</span></li>`;
+            return `<li><span class="t muted num" style="flex:1">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}${s.f && s.f !== "ox" ? "　" + FMT[s.f] : ""}</span><span class="num">${s.c} / ${s.n}</span><span class="num" style="width:48px;text-align:right;font-weight:700">${pct(s.c / s.n)}</span></li>`;
           }).join("")}
         </ul>` : `<div class="empty">まだ演習の記録がありません</div>`}
       </div>
