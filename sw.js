@@ -1,5 +1,5 @@
 // オフライン対応。問題やコードを更新したら VERSION を上げること
-const VERSION = "v6";
+const VERSION = "v7";
 const CACHE = "takken-" + VERSION;
 const FILES = [
   "./", "index.html", "style.css", "app.js", "questions.js", "details.js", "manifest.webmanifest",
