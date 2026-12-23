@@ -1,0 +1,389 @@
+(() => {
+  "use strict";
+
+  const KEY = "takken_app_v1";
+  const CATS = window.CATEGORIES;
+  const QS = window.QUESTIONS;
+  const catOf = Object.fromEntries(CATS.map(c => [c.id, c]));
+  const qById = Object.fromEntries(QS.map(q => [q.id, q]));
+  const app = document.getElementById("app");
+
+  // ───── 保存データ ─────
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY));
+      if (d && d.hist) return d;
+    } catch (e) { /* 壊れていたら初期化 */ }
+    return { v: 1, hist: {}, sessions: [], examDate: defaultExamDate() };
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(store)); }
+  // 宅建試験は例年10月の第3日曜日。正式日程は毎年6月頃に公表される
+  function defaultExamDate() {
+    const now = new Date();
+    let y = now.getFullYear();
+    const third = yr => {
+      const d = new Date(yr, 9, 1);
+      const firstSun = 1 + ((7 - d.getDay()) % 7);
+      return new Date(yr, 9, firstSun + 14);
+    };
+    if (third(y) < now) y += 1;
+    const d = third(y);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  let store = load();
+
+  function record(id, correct) {
+    const h = store.hist[id] || { n: 0, c: 0 };
+    h.n += 1;
+    if (correct) h.c += 1;
+    h.last = correct;
+    h.t = Date.now();
+    store.hist[id] = h;
+    save();
+  }
+
+  // ───── 集計 ─────
+  function statsFor(filter) {
+    const qs = QS.filter(filter);
+    let n = 0, c = 0, seen = 0, wrongNow = 0;
+    qs.forEach(q => {
+      const h = store.hist[q.id];
+      if (!h) return;
+      seen++; n += h.n; c += h.c;
+      if (h.last === false) wrongNow++;
+    });
+    return { total: qs.length, seen, n, c, rate: n ? c / n : null, wrongNow };
+  }
+  function topicStats() {
+    const map = {};
+    QS.forEach(q => {
+      const k = q.cat + "|" + q.topic;
+      const h = store.hist[q.id];
+      map[k] = map[k] || { cat: q.cat, topic: q.topic, n: 0, c: 0, total: 0 };
+      map[k].total++;
+      if (h) { map[k].n += h.n; map[k].c += h.c; }
+    });
+    return Object.values(map);
+  }
+  const pct = r => r == null ? "—" : Math.round(r * 100) + "%";
+
+  // ───── 出題条件 ─────
+  const setup = { cat: "all", mode: "random", count: 10 };
+
+  function pool(opt) {
+    let qs = QS.filter(q => opt.cat === "all" || q.cat === opt.cat);
+    if (opt.topic) qs = qs.filter(q => q.topic === opt.topic);
+    if (opt.mode === "unseen") qs = qs.filter(q => !store.hist[q.id]);
+    if (opt.mode === "wrong") qs = qs.filter(q => store.hist[q.id] && store.hist[q.id].last === false);
+    return qs;
+  }
+  function shuffle(a) {
+    a = a.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // ───── 画面共通 ─────
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // 解説中の【改正】をバッジ表示にする
+  const fmtEx = s => esc(s).replace("【改正】", '<span class="kaisei">法改正</span>');
+  let tab = "home";
+  function setTab(t) {
+    tab = t;
+    document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+    document.body.classList.remove("in-quiz");
+    render();
+    window.scrollTo(0, 0);
+  }
+  document.getElementById("tabbar").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (b) setTab(b.dataset.tab);
+  });
+  function render() {
+    if (tab === "home") renderHome();
+    else if (tab === "stats") renderStats();
+    else renderSettings();
+  }
+
+  // ───── ホーム（演習の設定） ─────
+  function daysLeft() {
+    const t = new Date(store.examDate + "T00:00:00");
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return Math.round((t - today) / 86400000);
+  }
+  function renderHome() {
+    const all = statsFor(() => true);
+    const dl = daysLeft();
+    const avail = pool(setup).length;
+    const chip = (group, val, label, extra = "") =>
+      `<button class="chip ${setup[group] === val ? "on" : ""}" data-g="${group}" data-v="${val}">${label}${extra}</button>`;
+    const wrongCount = statsFor(q => setup.cat === "all" || q.cat === setup.cat).wrongNow;
+
+    app.innerHTML = `
+      <h1>宅建 一問一答</h1>
+      <p class="lead">○×で答えて、苦手な論点を見つける</p>
+      <div class="card" style="margin-top:16px">
+        <div class="row between">
+          <span class="muted">試験日 ${store.examDate.replace(/-/g, "/")}</span>
+          <span class="muted num">正答率 ${pct(all.rate)}</span>
+        </div>
+        <div class="countdown">
+          ${dl >= 0 ? `<span class="muted">試験まであと</span><span class="big num">${dl}</span><span class="muted">日</span>`
+                    : `<span class="muted">試験日を過ぎています。設定から変更してください</span>`}
+        </div>
+        <div class="muted" style="margin-top:8px">回答済み ${all.seen} / ${all.total}問</div>
+      </div>
+
+      <h2>分野</h2>
+      <div class="chips">
+        ${chip("cat", "all", "全分野")}
+        ${CATS.map(c => chip("cat", c.id, c.name)).join("")}
+      </div>
+
+      <h2>出題</h2>
+      <div class="chips">
+        ${chip("mode", "random", "ランダム")}
+        ${chip("mode", "unseen", "未回答のみ")}
+        ${chip("mode", "wrong", "間違えた問題", `<small>${wrongCount}</small>`)}
+      </div>
+
+      <h2>問題数</h2>
+      <div class="chips">
+        ${chip("count", 10, "10問")}
+        ${chip("count", 20, "20問")}
+        ${chip("count", 0, "すべて")}
+      </div>
+
+      <div style="margin-top:26px">
+        <button class="btn" id="start" ${avail ? "" : "disabled"}>
+          ${avail ? `始める（${setup.count ? Math.min(setup.count, avail) : avail}問）` : "該当する問題がありません"}
+        </button>
+      </div>
+    `;
+    app.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
+      const v = b.dataset.v;
+      setup[b.dataset.g] = b.dataset.g === "count" ? Number(v) : v;
+      renderHome();
+    }));
+    const st = document.getElementById("start");
+    if (avail) st.addEventListener("click", () => startQuiz({ ...setup }));
+  }
+
+  // ───── 出題 ─────
+  let quiz = null;
+  function startQuiz(opt, fixedList) {
+    let list = fixedList || shuffle(pool(opt));
+    if (!fixedList && opt.count) list = list.slice(0, opt.count);
+    if (!list.length) return;
+    quiz = { list, i: 0, results: [], answered: false };
+    document.body.classList.add("in-quiz");
+    renderQuestion();
+    window.scrollTo(0, 0);
+  }
+  function renderQuestion() {
+    const q = quiz.list[quiz.i];
+    const c = catOf[q.cat];
+    app.innerHTML = `
+      <div class="qhead">
+        <button class="link" id="quit">← やめる</button>
+        <span class="muted num">${quiz.i + 1} / ${quiz.list.length}</span>
+      </div>
+      <div class="progress"><i style="width:${(quiz.i / quiz.list.length) * 100}%"></i></div>
+      <div>
+        <span class="tag" style="background:${c.color}">${c.name}</span><span class="topic">${esc(q.topic)}</span>
+      </div>
+      <div class="card qtext" style="margin-top:10px">${esc(q.q)}</div>
+      <div class="answers">
+        <button class="ans o" data-a="1"><span class="mark">○</span><span class="lbl">正しい</span></button>
+        <button class="ans x" data-a="0"><span class="mark">×</span><span class="lbl">誤り</span></button>
+      </div>
+      <div id="fb"></div>
+    `;
+    document.getElementById("quit").addEventListener("click", () => {
+      if (quiz.results.length) renderResult(); else setTab("home");
+    });
+    app.querySelectorAll(".ans").forEach(b => b.addEventListener("click", () => answer(b.dataset.a === "1", b)));
+  }
+  function answer(choice, btn) {
+    if (quiz.answered) return;
+    quiz.answered = true;
+    const q = quiz.list[quiz.i];
+    const ok = choice === q.a;
+    record(q.id, ok);
+    quiz.results.push({ id: q.id, ok });
+    app.querySelectorAll(".ans").forEach(b => b.disabled = true);
+    btn.classList.add("picked");
+    const last = quiz.i === quiz.list.length - 1;
+    document.getElementById("fb").innerHTML = `
+      <div class="feedback ${ok ? "ok" : "ng"}">
+        <div class="verdict">${ok ? "正解" : "不正解"}　<span class="num">答え：${q.a ? "○" : "×"}</span></div>
+        <p>${fmtEx(q.ex)}</p>
+      </div>
+      <div style="margin-top:16px"><button class="btn" id="next">${last ? "結果を見る" : "次へ"}</button></div>
+    `;
+    document.getElementById("next").addEventListener("click", () => {
+      if (last) return renderResult();
+      quiz.i++; quiz.answered = false;
+      renderQuestion();
+      window.scrollTo(0, 0);
+    });
+    document.getElementById("fb").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function renderResult() {
+    const r = quiz.results;
+    const c = r.filter(x => x.ok).length;
+    store.sessions.push({ t: Date.now(), n: r.length, c });
+    if (store.sessions.length > 200) store.sessions = store.sessions.slice(-200);
+    save();
+    const wrong = r.filter(x => !x.ok).map(x => qById[x.id]);
+    app.innerHTML = `
+      <div class="card score">
+        <div class="muted">今回の結果</div>
+        <div class="big num">${c}<span style="font-size:22px"> / ${r.length}</span></div>
+        <div class="muted num">正答率 ${pct(r.length ? c / r.length : null)}</div>
+      </div>
+      <h2>回答した問題</h2>
+      <div class="card" style="padding:4px 14px">
+        <ul class="list">
+          ${r.map(x => `<li><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span>${esc(qById[x.id].q)}</span></li>`).join("")}
+        </ul>
+      </div>
+      <div style="margin-top:22px">
+        ${wrong.length ? `<button class="btn" id="retry">間違えた${wrong.length}問をもう一度</button>` : ""}
+        <button class="btn ghost" id="home">ホームへ戻る</button>
+      </div>
+    `;
+    if (wrong.length) document.getElementById("retry").addEventListener("click", () => startQuiz({}, shuffle(wrong)));
+    document.getElementById("home").addEventListener("click", () => setTab("home"));
+    window.scrollTo(0, 0);
+  }
+
+  // ───── 弱点分析 ─────
+  function renderStats() {
+    const all = statsFor(() => true);
+    const topics = topicStats().filter(t => t.n > 0).map(t => ({ ...t, rate: t.c / t.n }));
+    const weak = topics.slice().sort((a, b) => a.rate - b.rate || b.n - a.n).filter(t => t.rate < 0.8).slice(0, 8);
+    const recent = store.sessions.slice(-7);
+
+    app.innerHTML = `
+      <h1>弱点分析</h1>
+      <p class="lead">回答 ${all.n}回 ・ 正答率 ${pct(all.rate)} ・ 要復習 ${all.wrongNow}問</p>
+
+      <h2>分野別の正答率</h2>
+      <div class="cats">
+        ${CATS.map(c => {
+          const s = statsFor(q => q.cat === c.id);
+          return `<div class="card cat">
+            <div class="row between"><span class="name">${c.name}</span><span class="muted">本試験${c.exam}問</span></div>
+            <div class="bar"><i style="width:${s.rate == null ? 0 : s.rate * 100}%;background:${c.color}"></i></div>
+            <div class="row between"><span class="num" style="font-weight:700">${pct(s.rate)}</span><span class="muted num">${s.seen}/${s.total}問</span></div>
+          </div>`;
+        }).join("")}
+      </div>
+
+      <h2>苦手な論点（正答率80%未満）</h2>
+      <div class="card" style="padding:4px 14px">
+        ${weak.length ? `<ul class="list weak">
+          ${weak.map(t => `<li>
+            <span class="t"><span class="tag" style="background:${catOf[t.cat].color};font-size:11px">${catOf[t.cat].name}</span><br>${esc(t.topic)}</span>
+            <span class="rate num">${pct(t.rate)}</span>
+            <button class="mini" data-cat="${t.cat}" data-topic="${esc(t.topic)}">演習</button>
+          </li>`).join("")}
+        </ul>` : `<div class="empty">${topics.length ? "正答率80%未満の論点はありません" : "問題を解くと、ここに苦手な論点が表示されます"}</div>`}
+      </div>
+
+      <h2>直近の演習</h2>
+      <div class="card" style="padding:4px 14px">
+        ${recent.length ? `<ul class="list">
+          ${recent.reverse().map(s => {
+            const d = new Date(s.t);
+            return `<li><span class="t muted num" style="flex:1">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</span><span class="num">${s.c} / ${s.n}</span><span class="num" style="width:48px;text-align:right;font-weight:700">${pct(s.c / s.n)}</span></li>`;
+          }).join("")}
+        </ul>` : `<div class="empty">まだ演習の記録がありません</div>`}
+      </div>
+    `;
+    app.querySelectorAll(".mini").forEach(b => b.addEventListener("click", () => {
+      startQuiz({ cat: b.dataset.cat, topic: b.dataset.topic, mode: "random", count: 0 });
+    }));
+  }
+
+  // ───── 設定 ─────
+  function renderSettings() {
+    app.innerHTML = `
+      <h1>設定</h1>
+      <h2>試験日</h2>
+      <div class="card">
+        <div class="field"><span>試験日</span><input type="date" id="exam" value="${store.examDate}"></div>
+        <div class="muted">例年10月の第3日曜日。正式な日程は毎年6月頃に公表されます。</div>
+      </div>
+
+      <h2>記録のバックアップ</h2>
+      <div class="card">
+        <div class="muted" style="margin-bottom:12px">記録はこの端末のブラウザ内に保存されています。機種変更やブラウザのデータ削除の前に書き出してください。</div>
+        <button class="btn ghost" id="exp">記録を書き出す</button>
+        <button class="btn ghost" id="impBtn">記録を読み込む</button>
+        <input type="file" id="imp" accept="application/json" hidden>
+        <div id="msg" class="muted" style="margin-top:10px"></div>
+      </div>
+
+      <h2>記録の消去</h2>
+      <div class="card">
+        <button class="btn danger" id="reset">すべての記録を消す</button>
+      </div>
+
+      <p class="muted" style="margin-top:24px">収録 ${QS.length}問（${CATS.map(c => `${c.name}${QS.filter(q => q.cat === c.id).length}`).join("・")}）<br>
+      問題と解説はオリジナルです。法改正により内容が変わることがあるため、最新の法令・テキストもあわせて確認してください。</p>
+    `;
+    document.getElementById("exam").addEventListener("change", e => {
+      if (e.target.value) { store.examDate = e.target.value; save(); }
+    });
+    document.getElementById("exp").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(store, null, 1)], { type: "application/json" });
+      const a = document.createElement("a");
+      const d = new Date();
+      a.href = URL.createObjectURL(blob);
+      a.download = `takken_record_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    const imp = document.getElementById("imp");
+    document.getElementById("impBtn").addEventListener("click", () => imp.click());
+    imp.addEventListener("change", async () => {
+      const f = imp.files[0];
+      if (!f) return;
+      try {
+        const d = JSON.parse(await f.text());
+        if (!d.hist) throw new Error("形式が違います");
+        store = { v: 1, hist: d.hist, sessions: d.sessions || [], examDate: d.examDate || store.examDate };
+        save();
+        renderSettings();
+        document.getElementById("msg").textContent = "読み込みました。";
+      } catch (e) {
+        document.getElementById("msg").textContent = "読み込めませんでした（" + e.message + "）";
+      }
+    });
+    const reset = document.getElementById("reset");
+    reset.addEventListener("click", () => {
+      // 誤操作防止のため2回押しで消去
+      if (reset.dataset.armed) {
+        store = { v: 1, hist: {}, sessions: [], examDate: store.examDate };
+        save();
+        renderSettings();
+        document.getElementById("msg").textContent = "記録を消しました。";
+      } else {
+        reset.dataset.armed = "1";
+        reset.textContent = "もう一度押すと消去します";
+        setTimeout(() => { if (reset.isConnected) { delete reset.dataset.armed; reset.textContent = "すべての記録を消す"; } }, 4000);
+      }
+    });
+  }
+
+  render();
+
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+})();
