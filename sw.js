@@ -1,5 +1,5 @@
-// オフライン対応。問題やコードを更新したら VERSION を上げること
-const VERSION = "v7";
+﻿// 繧ｪ繝輔Λ繧､繝ｳ蟇ｾ蠢懊ょ撫鬘後ｄ繧ｳ繝ｼ繝峨ｒ譖ｴ譁ｰ縺励◆繧・VERSION 繧剃ｸ翫￡繧九％縺ｨ
+const VERSION = "v8";
 const CACHE = "takken-" + VERSION;
 const FILES = [
   "./", "index.html", "style.css", "app.js", "questions.js", "details.js", "manifest.webmanifest",
@@ -16,8 +16,7 @@ self.addEventListener("activate", e => {
       .then(() => self.clients.claim())
   );
 });
-// ネット優先・失敗したらキャッシュ（更新がすぐ反映され、圏外でも動く）
-self.addEventListener("fetch", e => {
+// 繝阪ャ繝亥━蜈医・螟ｱ謨励＠縺溘ｉ繧ｭ繝｣繝・す繝･・域峩譁ｰ縺後☆縺仙渚譏縺輔ｌ縲∝恟螟悶〒繧ょ虚縺擾ｼ・self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   e.respondWith(
     fetch(e.request)
