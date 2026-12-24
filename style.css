@@ -172,3 +172,8 @@ button.ch:disabled { cursor: default; }
 
 .topbar { display: flex; align-items: center; justify-content: space-between; }
 .link { background: none; border: 0; color: var(--sub); font-family: inherit; font-size: 14px; cursor: pointer; padding: 4px 0; }
+
+/* 本番模試 */
+.ch.sel { border-color: var(--ink); background: #efe9df; }
+.clock { font-weight: 700; font-size: 15px; }
+.clock.hurry { color: var(--ng); }

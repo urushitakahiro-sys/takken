@@ -78,7 +78,11 @@
 
   // ───── 出題条件 ─────
   const setup = { cat: "all", mode: QS.some(q => isDue(q.id)) ? "due" : "random", count: 10, fmt: "ox" };
-  const FMT = { ox: "○×", mc: "4択", cnt: "個数問題" };
+  const FMT = { ox: "○×", mc: "4択", cnt: "個数問題", exam: "本番模試" };
+  // 本番模試：本試験の出題順（権利→法令→税その他→業法）と配点で50問。個数問題は約2割（令和7年度は11問）
+  const EXAM_ORDER = ["kenri", "horei", "zei", "gyoho"];
+  const EXAM_MIN = 120;
+  const CNT_RATE = 0.2;
 
   function pool(opt) {
     let qs = QS.filter(q => !opt.cat || opt.cat === "all" || q.cat === opt.cat);
@@ -127,6 +131,7 @@
   let tab = "home";
   function setTab(t) {
     tab = t;
+    stopTimer();
     document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
     document.body.classList.remove("in-quiz");
     render();
@@ -157,7 +162,9 @@
       ox: "記述が正しいか誤りかを1問ずつ答えます",
       mc: "4つの記述から、正しいもの（または誤っているもの）を1つ選びます",
       cnt: "4つの記述をすべて○×で判断し、全部合っていれば正解です（本試験の個数問題と同じく、1つでも間違えると0点）",
+      exam: `本試験と同じ配分（${EXAM_ORDER.map(id => catOf[id].name + catOf[id].exam).join("・")}）で50問、制限時間${EXAM_MIN / 60}時間。4択と個数問題が混ざります。解答中は正誤を表示せず、最後にまとめて採点します`,
     }[setup.fmt];
+    const isExam = setup.fmt === "exam";
 
     app.innerHTML = `
       <h1>宅建 一問一答</h1>
@@ -175,7 +182,7 @@
         ${Object.entries(FMT).map(([k, v]) => chip("fmt", k, v)).join("")}
       </div>
       <div class="muted" style="margin-top:6px">${fmtNote}</div>
-
+      ${isExam ? "" : `
       <h2>分野</h2>
       <div class="chips">
         ${chip("cat", "all", "全分野")}
@@ -195,11 +202,11 @@
         ${chip("count", 10, "10" + unit)}
         ${chip("count", 20, "20" + unit)}
         ${chip("count", 0, "すべて")}
-      </div>
+      </div>`}
 
       <div style="margin-top:26px">
-        <button class="btn" id="start" ${avail ? "" : "disabled"}>
-          ${avail ? `始める（${setup.count || setup.fmt === "ox" ? n + unit : "すべて"}）` : "該当する問題がありません"}
+        <button class="btn" id="start" ${avail || isExam ? "" : "disabled"}>
+          ${isExam ? `模試を始める（50問・${EXAM_MIN / 60}時間）` : avail ? `始める（${setup.count || setup.fmt === "ox" ? n + unit : "すべて"}）` : "該当する問題がありません"}
         </button>
       </div>
     `;
@@ -209,7 +216,8 @@
       renderHome();
     }));
     const st = document.getElementById("start");
-    if (avail) st.addEventListener("click", () => startQuiz({ ...setup }));
+    if (isExam) st.addEventListener("click", startExam);
+    else if (avail) st.addEventListener("click", () => startQuiz({ ...setup }));
   }
 
   // ───── 出題 ─────
@@ -234,17 +242,81 @@
     renderQuestion();
     window.scrollTo(0, 0);
   }
+  // ───── 本番模試 ─────
+  function startExam() {
+    const used = new Set(), sets = [];
+    EXAM_ORDER.forEach(cid => {
+      let got = 0;
+      for (const seed of shuffle(QS.filter(q => q.cat === cid))) {
+        if (got >= catOf[cid].exam) break;
+        if (used.has(seed.id)) continue;
+        const s = buildSet(seed, Math.random() < CNT_RATE ? "cnt" : "mc", { cat: cid }, used);
+        if (s) { sets.push(s); got++; }
+      }
+    });
+    quiz = { list: sets, i: 0, results: [], answered: false, fmt: "exam", exam: { end: Date.now() + EXAM_MIN * 60000 } };
+    document.body.classList.add("in-quiz");
+    renderQuestion();
+    window.scrollTo(0, 0);
+    startTimer();
+  }
+  let timer = null;
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  function startTimer() {
+    stopTimer();
+    timer = setInterval(() => {
+      if (!quiz || !quiz.exam) return stopTimer();
+      const left = quiz.exam.end - Date.now();
+      const el = document.getElementById("clock");
+      if (el) { el.textContent = clockText(left); el.classList.toggle("hurry", left < 10 * 60000); }
+      if (left <= 0) finishExam(true);
+    }, 1000);
+  }
+  const clockText = ms => {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return `残り ${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  // 解答を確定して記録する（模試では「次へ」を押したときに確定。未解答は0点）
+  function commitExam(s) {
+    const base = { set: true, kind: s.kind, cat: s.items[0].cat, ids: s.items.map(x => x.id) };
+    if (s.kind === "mc" && s.pick != null) {
+      const picked = s.items[s.pick];
+      const ok = picked.id === s.key;
+      record(s.key, ok);
+      if (!ok) record(picked.id, false);
+      quiz.results.push({ ...base, ok, miss: ok ? [] : [s.key, picked.id], pick: s.pick, keyIdx: s.items.findIndex(x => x.id === s.key) });
+    } else if (s.kind === "cnt" && s.marks && Object.keys(s.marks).length === s.items.length) {
+      const miss = [];
+      s.items.forEach((q, i) => { const good = s.marks[i] === q.a; record(q.id, good); if (!good) miss.push(q.id); });
+      quiz.results.push({ ...base, ok: !miss.length, miss });
+    } else {
+      quiz.results.push({ ...base, ok: false, miss: [], skipped: true });
+    }
+  }
+  function finishExam(timeUp) {
+    stopTimer();
+    for (let j = quiz.results.length; j < quiz.list.length; j++) {
+      const s = quiz.list[j];
+      quiz.results.push({ set: true, kind: s.kind, cat: s.items[0].cat, ids: s.items.map(x => x.id), ok: false, miss: [], skipped: true });
+    }
+    quiz.timeUp = timeUp;
+    quiz.exam.used = Math.min(EXAM_MIN * 60000, EXAM_MIN * 60000 - (quiz.exam.end - Date.now()));
+    renderResult();
+  }
+
   function quizHead() {
     return `
       <div class="qhead">
-        <button class="link" id="quit">← やめる</button>
+        <button class="link" id="quit">← ${quiz.exam ? "終了して採点" : "やめる"}</button>
+        ${quiz.exam ? `<span class="clock num" id="clock">${clockText(quiz.exam.end - Date.now())}</span>` : ""}
         <span class="muted num">${quiz.i + 1} / ${quiz.list.length}</span>
       </div>
       <div class="progress"><i style="width:${(quiz.i / quiz.list.length) * 100}%"></i></div>`;
   }
   function bindQuit() {
     document.getElementById("quit").addEventListener("click", () => {
-      if (quiz.results.length) renderResult(); else setTab("home");
+      if (quiz.exam) finishExam(false);
+      else if (quiz.results.length) renderResult(); else setTab("home");
     });
   }
   function nextButton() {
@@ -279,10 +351,34 @@
           : `<div class="ch cnt" data-i="${i}"><span class="no">${LBL.cnt[i]}</span><span class="tx">${esc(q.q)}</span>
               <span class="ox"><button data-v="1" aria-label="正しい">○</button><button data-v="0" aria-label="誤り">×</button></span></div>`).join("")}
       </div>
-      ${s.kind === "cnt" ? `<div style="margin-top:14px"><button class="btn" id="judge" disabled>解答する</button></div>` : ""}
+      ${quiz.exam ? `<div style="margin-top:14px"><button class="btn" id="exnext">${quiz.i === quiz.list.length - 1 ? "採点する" : "次へ"}</button></div>`
+        : s.kind === "cnt" ? `<div style="margin-top:14px"><button class="btn" id="judge" disabled>解答する</button></div>` : ""}
       <div id="fb"></div>
     `;
     bindQuit();
+    if (quiz.exam) {
+      // 模試：選んでも正誤は出さない。「次へ」で確定（選ばずに進むと未解答＝0点）
+      s.marks = {};
+      if (s.kind === "mc") {
+        app.querySelectorAll(".ch").forEach(b => b.addEventListener("click", () => {
+          s.pick = Number(b.dataset.i);
+          app.querySelectorAll(".ch").forEach(x => x.classList.toggle("sel", x === b));
+        }));
+      } else {
+        app.querySelectorAll(".ch.cnt").forEach(row => row.querySelectorAll(".ox button").forEach(b => b.addEventListener("click", () => {
+          s.marks[row.dataset.i] = b.dataset.v === "1";
+          row.querySelectorAll(".ox button").forEach(x => x.classList.toggle("on", x === b));
+        })));
+      }
+      document.getElementById("exnext").addEventListener("click", () => {
+        commitExam(s);
+        if (quiz.i === quiz.list.length - 1) return finishExam(false);
+        quiz.i++;
+        renderQuestion();
+        window.scrollTo(0, 0);
+      });
+      return;
+    }
     if (s.kind === "mc") {
       app.querySelectorAll(".ch").forEach(b => b.addEventListener("click", () => answerMC(s, Number(b.dataset.i))));
     } else {
@@ -406,6 +502,7 @@
     document.getElementById("fb").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
   function renderResult() {
+    stopTimer();
     const r = quiz.results;
     const c = r.filter(x => x.ok).length;
     store.sessions.push({ t: Date.now(), n: r.length, c, f: quiz.fmt });
@@ -415,15 +512,30 @@
     const wrongIds = [...new Set(r.flatMap(x => x.set ? x.miss : (x.ok ? [] : [x.id])))];
     const wrong = wrongIds.map(id => qById[id]);
     const li = (id, mark, cls) => `<li class="tap${cls ? " " + cls : ""}" data-id="${id}"><span class="m ${mark === "○" ? "ok" : mark === "×" ? "ng" : ""}">${mark}</span><span style="flex:1">${esc(qById[id].q)}</span><span class="chev">›</span></li>`;
+    const ex = quiz.exam;
+    const note = x => x.skipped ? "・未解答" : x.kind === "mc" && ex ? `・答え${LBL.mc[x.keyIdx]}／あなた${LBL.mc[x.pick]}` : "";
     const rows = r.map((x, i) => !x.set ? li(x.id, x.ok ? "○" : "×")
-      : `<li class="sethd"><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span style="flex:1">第${i + 1}問（${FMT[x.kind]}）</span></li>`
+      : `<li class="sethd"><span class="m ${x.ok ? "ok" : "ng"}">${x.ok ? "○" : "×"}</span><span style="flex:1">第${i + 1}問（${FMT[x.kind]}${note(x)}）</span></li>`
         + x.ids.map(id => li(id, x.miss.includes(id) ? "×" : "", "sub")).join("")).join("");
+    const examCard = !ex ? "" : `
+      <div class="card" style="margin-top:12px">
+        <div class="row between"><b>判定の目安</b><span class="muted num">所要 ${Math.round(ex.used / 60000)}分${quiz.timeUp ? "（時間切れ）" : ""}</span></div>
+        <div style="margin-top:6px">${c >= 37 ? "合格圏" : c >= 33 ? "ボーダー付近" : "合格点に届いていません"}　<span class="muted">（合格点は令和7年度33点・令和6年度37点・令和5年度36点）</span></div>
+        <ul class="list" style="margin-top:6px">
+          ${EXAM_ORDER.map(cid => {
+            const xs = r.filter(x => x.cat === cid), k = xs.filter(x => x.ok).length;
+            return `<li><span style="flex:1"><span class="tag" style="background:${catOf[cid].color};font-size:11px">${catOf[cid].name}</span></span><span class="num"><b>${k}</b> / ${xs.length}</span><span class="num muted" style="width:48px;text-align:right">${pct(xs.length ? k / xs.length : null)}</span></li>`;
+          }).join("")}
+        </ul>
+        ${r.some(x => x.skipped) ? `<div class="muted" style="margin-top:6px">未解答 ${r.filter(x => x.skipped).length}問は0点として採点しています</div>` : ""}
+      </div>`;
     app.innerHTML = `
       <div class="card score">
-        <div class="muted">今回の結果</div>
-        <div class="big num">${c}<span style="font-size:22px"> / ${r.length}</span></div>
+        <div class="muted">${ex ? "本番模試の結果" : "今回の結果"}</div>
+        <div class="big num">${c}<span style="font-size:22px"> / ${r.length}${ex ? "点" : ""}</span></div>
         <div class="muted num">正答率 ${pct(r.length ? c / r.length : null)}</div>
       </div>
+      ${examCard}
       <h2>回答した問題</h2>
       <div class="card" style="padding:4px 14px">
         <ul class="list">
