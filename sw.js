@@ -1,5 +1,5 @@
-﻿// 繧ｪ繝輔Λ繧､繝ｳ蟇ｾ蠢懊ょ撫鬘後ｄ繧ｳ繝ｼ繝峨ｒ譖ｴ譁ｰ縺励◆繧・VERSION 繧剃ｸ翫￡繧九％縺ｨ
-const VERSION = "v8";
+// 繧ｪ繝輔Λ繧､繝ｳ蟇ｾ蠢懊ょ撫鬘後ｄ繧ｳ繝ｼ繝峨ｒ譖ｴ譁ｰ縺励◆繧・VERSION 繧剃ｸ翫￡繧九％縺ｨ
+const VERSION = "v9";
 const CACHE = "takken-" + VERSION;
 const FILES = [
   "./", "index.html", "style.css", "app.js", "questions.js", "details.js", "manifest.webmanifest",
