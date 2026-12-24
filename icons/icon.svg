@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="110" fill="#1f4e8c"/>
-  <circle cx="178" cy="256" r="88" fill="none" stroke="#ffffff" stroke-width="40"/>
-  <path d="M306 168 L426 344 M426 168 L306 344" stroke="#f6c453" stroke-width="40" stroke-linecap="round"/>
+  <path d="M125 180 L256 88 L387 180" fill="none" stroke="#f6c453" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="256" y="345" text-anchor="middle" font-size="150" font-weight="700" fill="#ffffff" font-family="'BIZ UDGothic','Hiragino Sans','Yu Gothic','Noto Sans JP',sans-serif">宅建</text>
+  <circle cx="216" cy="425" r="26" fill="none" stroke="#ffffff" stroke-width="11"/>
+  <path d="M274 401 L322 449 M322 401 L274 449" stroke="#f6c453" stroke-width="11"/>
 </svg>
